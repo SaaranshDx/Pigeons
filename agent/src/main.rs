@@ -22,18 +22,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut alrdy_have_token = false;
 
     match get_current_token().await? {
-        Some(_token) => {
-            println!("we alrdy have a token");
-            alrdy_have_token = true
-        }
-        // we dont change value here cuz its alrdy false
-        None => println!("nahh we dont have da token"),
+        Some(_token) => alrdy_have_token = true,
+        None => alrdy_have_token = false,
     }
 
-    let payload = format!(
-        r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration"}}"#,
-        PROTOCOL_VERSION, VERSION
-    );
+    let payload;
+
+    if !alrdy_have_token {
+        payload = format!(
+            r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration"}}"#,
+            PROTOCOL_VERSION, VERSION
+        );
+    } else {
+        let tk = get_current_token().await?;
+
+        payload = format!(
+            r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration","token":"{}"}}"#,
+            PROTOCOL_VERSION,
+            VERSION,
+            tk.unwrap()
+        );
+    }
 
     write.send(Message::Text(payload.into())).await?;
 
@@ -51,7 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         save_token(token).await?;
                         println!("Token saved!");
                     } else {
-                        println!("not savin the token we alrdy have one");
+                        println!("Established using the already existing token");
                     }
                 }
             }
