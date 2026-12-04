@@ -2,6 +2,7 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::Client;
 use serde::Deserialize;
 use std::time::Duration;
+use tokio::fs;
 use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 
 const CFG_URL: &str = "https://pigeonapi.mizucode.qzz.io/getcpserver";
@@ -12,12 +13,13 @@ const PROTOCOL_VERSION: u8 = 3;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let edge_url = get_edge_url().await?;
     let (ws_stream, _) = connect_async(&edge_url).await?;
+
     println!("Tunnel connection established!");
 
     let (mut write, mut read) = ws_stream.split();
 
     let payload = format!(
-        r#"{{"version": {}, "type": "agent_register", "agent_version": "{}", "context": "initial_tunnel_registration"}}"#,
+        r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration"}}"#,
         PROTOCOL_VERSION, VERSION
     );
 
@@ -25,12 +27,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     while let Some(msg) = read.next().await {
         match msg {
-            Ok(Message::Text(text)) => println!("{}", text),
+            Ok(Message::Text(text)) => {
+                println!("{}", text);
+
+                let response: serde_json::Value = serde_json::from_str(&text)?;
+
+                if response["type"] == "agent_registered" && response["authenticated"] == true {
+                    let token = response["token"].as_str().ok_or("Missing token")?;
+
+                    save_token(token).await?;
+                    println!("Token saved!");
+                }
+            }
+
             Ok(Message::Close(_)) => break,
+
             Err(e) => {
-                eprintln!("{}", e);
+                eprintln!("WebSocket error: {}", e);
                 break;
             }
+
             _ => {}
         }
     }
@@ -45,10 +61,10 @@ struct WsServerResponse {
 
 async fn fetch_json(
     url: &str,
-    timeout: u8,
+    timeout: u64,
 ) -> Result<WsServerResponse, Box<dyn std::error::Error>> {
     let client = Client::builder()
-        .timeout(Duration::from_secs(timeout as u64))
+        .timeout(Duration::from_secs(timeout))
         .build()?;
 
     let data = client
@@ -65,4 +81,9 @@ async fn fetch_json(
 async fn get_edge_url() -> Result<String, Box<dyn std::error::Error>> {
     let response = fetch_json(CFG_URL, 15).await?;
     Ok(response.ws_server)
+}
+
+async fn save_token(token: &str) -> std::io::Result<()> {
+    fs::write(".pigeon", token).await?;
+    Ok(())
 }
