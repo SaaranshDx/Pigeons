@@ -1,12 +1,39 @@
-use reqwest::blocking::Client;
+use futures_util::{SinkExt, StreamExt};
+use reqwest::Client;
 use serde::Deserialize;
 use std::time::Duration;
+use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 
 const CFG_URL: &str = "https://pigeonapi.mizucode.qzz.io/getcpserver";
+const VERSION: &str = "0.2.0";
+const PROTOCOL_VERSION: u8 = 3;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let edge_url = get_edge_url()?;
-    println!("{}", edge_url);
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let edge_url = get_edge_url().await?;
+    let (ws_stream, _) = connect_async(&edge_url).await?;
+    println!("Tunnel connection established!");
+
+    let (mut write, mut read) = ws_stream.split();
+
+    let payload = format!(
+        r#"{{"version": {}, "type": "agent_register", "agent_version": "{}", "context": "initial_tunnel_registration"}}"#,
+        PROTOCOL_VERSION, VERSION
+    );
+
+    write.send(Message::Text(payload.into())).await?;
+
+    while let Some(msg) = read.next().await {
+        match msg {
+            Ok(Message::Text(text)) => println!("Received: {}", text),
+            Ok(Message::Close(_)) => break,
+            Err(e) => {
+                eprintln!("WebSocket error: {}", e);
+                break;
+            }
+            _ => {}
+        }
+    }
 
     Ok(())
 }
@@ -16,22 +43,26 @@ struct WsServerResponse {
     ws_server: String,
 }
 
-// Timeout is in seconds, not milliseconds.
-fn fetch_json(url: &str, timeout: u8) -> Result<WsServerResponse, Box<dyn std::error::Error>> {
+async fn fetch_json(
+    url: &str,
+    timeout: u8,
+) -> Result<WsServerResponse, Box<dyn std::error::Error>> {
     let client = Client::builder()
         .timeout(Duration::from_secs(timeout as u64))
         .build()?;
 
     let data = client
         .get(url)
-        .send()?
+        .send()
+        .await?
         .error_for_status()?
-        .json::<WsServerResponse>()?;
+        .json::<WsServerResponse>()
+        .await?;
 
     Ok(data)
 }
 
-fn get_edge_url() -> Result<String, Box<dyn std::error::Error>> {
-    let response = fetch_json(CFG_URL, 15)?;
+async fn get_edge_url() -> Result<String, Box<dyn std::error::Error>> {
+    let response = fetch_json(CFG_URL, 15).await?;
     Ok(response.ws_server)
 }
