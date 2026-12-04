@@ -172,7 +172,7 @@ const Pigeon = async (options = {}) => {
     const target = options.target || (
         options.port ? `http://127.0.0.1:${options.port}` : null
     );
-    const tokenFile = options.tokenFile || path.join(process.cwd(), ".pegion");
+    const tokenFile = options.tokenFile || path.join(process.cwd(), ".pigeon");
     const tokenOverride = options.tokenOverride ??
         options.token ??
         options.authToken ??
