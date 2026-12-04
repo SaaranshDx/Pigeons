@@ -25,10 +25,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     while let Some(msg) = read.next().await {
         match msg {
-            Ok(Message::Text(text)) => println!("Received: {}", text),
+            Ok(Message::Text(text)) => println!("{}", text),
             Ok(Message::Close(_)) => break,
             Err(e) => {
-                eprintln!("WebSocket error: {}", e);
+                eprintln!("{}", e);
                 break;
             }
             _ => {}
