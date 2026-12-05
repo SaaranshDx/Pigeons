@@ -1,14 +1,20 @@
 use futures_util::{SinkExt, StreamExt};
-use reqwest::Client;
 use serde::Deserialize;
 use std::io;
 use std::time::Duration;
 use tokio::fs;
 use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
+use reqwest::{
+    Client, Method,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
+
 const CFG_URL: &str = "https://pigeonapi.mizucode.qzz.io/getcpserver";
 const VERSION: &str = "0.2.0";
 const PROTOCOL_VERSION: u8 = 3;
+const LOCAL_SERVER: &str = "http://127.0.0.1:8000";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -19,40 +25,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (mut write, mut read) = ws_stream.split();
 
-    let mut alrdy_have_token = false;
+    let client = Client::new();
 
-    match get_current_token().await? {
-        Some(_token) => alrdy_have_token = true,
-        None => alrdy_have_token = false,
-    }
+    let current_token = get_current_token().await?;
+    let alrdy_have_token = current_token.is_some();
 
-    let payload;
-
-    if !alrdy_have_token {
-        payload = format!(
-            r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration"}}"#,
-            PROTOCOL_VERSION, VERSION
-        );
-    } else {
-        let tk = get_current_token().await?;
-
-        payload = format!(
+    let payload = if let Some(token) = current_token {
+        format!(
             r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration","token":"{}"}}"#,
             PROTOCOL_VERSION,
             VERSION,
-            tk.unwrap()
-        );
-    }
+            token.trim()
+        )
+    } else {
+        format!(
+            r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration"}}"#,
+            PROTOCOL_VERSION, VERSION
+        )
+    };
 
     write.send(Message::Text(payload.into())).await?;
 
     while let Some(msg) = read.next().await {
         match msg {
             Ok(Message::Text(text)) => {
-                println!("{}", text);
-
                 let response: serde_json::Value = serde_json::from_str(&text)?;
-                // checks for rn we would add persistent authentication laterrr
+
+                println!("{}", serde_json::to_string(&response)?);
+
                 if response["type"] == "agent_registered" && response["authenticated"] == true {
                     let token = response["token"].as_str().ok_or("Missing token")?;
 
@@ -60,8 +60,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         save_token(token).await?;
                         println!("Token saved!");
                     } else {
-                        println!("Established using the already existing token");
+                        println!("Established tunnel using the existing token");
                     }
+                }
+
+                if response["type"] == "http_request" {
+                    let id = response["id"].as_str().ok_or("Missing request ID")?;
+
+                    let forwarded = match forward_request(&client, &response["request"]).await {
+                        Ok(result) => result,
+                        Err(_) => {
+                            serde_json::json!({
+                                "status": 502,
+                                "statusText": "Bad Gateway",
+                                "headers": {},
+                                "body": {
+                                    "encoding": "base64",
+                                    "data": ""
+                                }
+                            })
+                        }
+                    };
+
+                    let reply = serde_json::json!({
+                        "version": PROTOCOL_VERSION,
+                        "type": "http_response",
+                        "id": id,
+                        "response": forwarded
+                    });
+
+                    write.send(Message::Text(reply.to_string().into())).await?;
                 }
             }
 
@@ -77,6 +105,105 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+async fn forward_request(
+    client: &Client,
+    request: &serde_json::Value,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let method = request["method"].as_str().ok_or("Missing method")?;
+
+    let path = request["url"].as_str().ok_or("Missing URL")?;
+
+    if !path.starts_with('/') || path.starts_with("//") {
+        return Err("Invalid request path".into());
+    }
+
+    let method = Method::from_bytes(method.as_bytes())?;
+
+    let mut headers = HeaderMap::new();
+
+    if let Some(incoming_headers) = request["headers"].as_object() {
+        for (name, value) in incoming_headers {
+            if matches!(
+                name.to_lowercase().as_str(),
+                "host"
+                    | "connection"
+                    | "content-length"
+                    | "transfer-encoding"
+                    | "keep-alive"
+                    | "proxy-authenticate"
+                    | "proxy-authorization"
+                    | "te"
+                    | "trailer"
+                    | "upgrade"
+            ) {
+                continue;
+            }
+
+            if let Some(value) = value.as_str() {
+                headers.insert(
+                    HeaderName::from_bytes(name.as_bytes())?,
+                    HeaderValue::from_str(value)?,
+                );
+            }
+        }
+    }
+
+    let body = if request["body"]["encoding"] == "base64" {
+        STANDARD.decode(request["body"]["data"].as_str().unwrap_or(""))?
+    } else {
+        Vec::new()
+    };
+
+    let mut builder = client
+        .request(method, format!("{}{}", LOCAL_SERVER, path))
+        .headers(headers);
+
+    if !body.is_empty() {
+        builder = builder.body(body);
+    }
+
+    let upstream = builder.send().await?;
+
+    let status = upstream.status();
+    let status_text = status.canonical_reason().unwrap_or("");
+
+    let mut response_headers = serde_json::Map::new();
+
+    for (name, value) in upstream.headers() {
+        if matches!(
+            name.as_str(),
+            "connection"
+                | "content-length"
+                | "transfer-encoding"
+                | "keep-alive"
+                | "proxy-authenticate"
+                | "proxy-authorization"
+                | "te"
+                | "trailer"
+                | "upgrade"
+        ) {
+            continue;
+        }
+
+        response_headers.insert(
+            name.to_string(),
+            serde_json::Value::String(value.to_str().unwrap_or("").to_string()),
+        );
+    }
+
+    let response_body = upstream.bytes().await?;
+
+    Ok(serde_json::json!({
+        "status": status.as_u16(),
+        "statusText": status_text,
+        "headers": response_headers,
+        "body": {
+            "encoding": "base64",
+            "data": STANDARD.encode(response_body)
+        }
+    }))
 }
 
 #[derive(Deserialize, Debug)]
