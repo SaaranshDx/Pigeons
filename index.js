@@ -263,7 +263,6 @@ wss.on("connection", (ws) => {
                     message: `Your agent uses protocol version ${payload.version}, but the server supports version ${PROTOCOL_VERSION}. Please update your agent.`
                 });
             }
-            }
 
             if (tunnelId) {
                 const repeatedToken = payload.token ?? payload.auth_token;
