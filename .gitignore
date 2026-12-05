@@ -3,5 +3,5 @@ agent/dist/
 agent/node_modules/
 agent/.pegion
 tokens/
-agent/target/
-agent/.pigeon
+agent/preview/target/
+agent/preview/.pigeon
