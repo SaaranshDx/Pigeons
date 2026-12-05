@@ -1,5 +1,12 @@
 # Pigeon Agentᵇᵉᵗᵃ
 
+> [!NOTE]
+> New Agnet in works
+> - We are currently building a rust native version of the pigeon agent 
+> - its going to be multiplatform and super fast and simple cli
+> - We would appriciate y'all testing it and reporting any issues with it
+> - Installation [Preview](/preview/README.md)
+
 > [!WARNING]
 > Security warning
 > - Keep `ptk_` tokens and `.pegion` and add them to the gitignore
