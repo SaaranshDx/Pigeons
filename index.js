@@ -250,16 +250,19 @@ wss.on("connection", (ws) => {
             payload.type === "agent_register" ||
             payload.type === "agent_authenticate"
         ) {
-          if (payload.version < PROTOCOL_VERSION && !warnedAboutLegacyProtocol) {
-              warnedAboutLegacyProtocol = true;
+            if (
+                payload.version < PROTOCOL_VERSION &&
+                !warnedAboutLegacyProtocol
+            ) {
+                warnedAboutLegacyProtocol = true;
 
-              sendAgentMessage(ws, {
-                  version: PROTOCOL_VERSION,
-                  type: "agent_protocol_warning",
-                  code: "outdated_protocol",
-                  message: `Your agent uses protocol version ${payload.version}, but the server supports version ${PROTOCOL_VERSION}. Please update your agent.`
-              });
-          }
+                sendAgentMessage(ws, {
+                    version: PROTOCOL_VERSION,
+                    type: "agent_protocol_warning",
+                    code: "outdated_protocol",
+                    message: `Your agent uses protocol version ${payload.version}, but the server supports version ${PROTOCOL_VERSION}. Please update your agent.`
+                });
+            }
             }
 
             if (tunnelId) {
