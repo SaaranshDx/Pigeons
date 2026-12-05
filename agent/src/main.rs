@@ -1,7 +1,6 @@
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use std::io;
-use std::time::Duration;
+use std::{env, io, time::Duration};
 use tokio::fs;
 use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 
@@ -14,52 +13,135 @@ use reqwest::{
 const CFG_URL: &str = "https://pigeonapi.mizucode.qzz.io/getcpserver";
 const VERSION: &str = "0.2.0";
 const PROTOCOL_VERSION: u8 = 3;
-const LOCAL_SERVER: &str = "http://127.0.0.1:8000";
+const DEFAULT_LOCAL_SERVER: &str = "http://127.0.0.1:8000";
+
+struct CliArgs {
+    silent: bool,
+    token: Option<String>,
+    url: String,
+}
+
+impl CliArgs {
+    fn parse() -> Result<Self, String> {
+        let mut args = env::args().skip(1);
+
+        let mut silent = false;
+        let mut token = None;
+        let mut url = DEFAULT_LOCAL_SERVER.to_string();
+
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "-silent" => silent = true,
+
+                "-token" => {
+                    token = Some(args.next().ok_or("-token requires a value")?);
+                }
+
+                "-url" => {
+                    url = args.next().ok_or("-url requires a value")?;
+                }
+
+                "-h" | "--help" => {
+                    println!(
+                        "Pigeon Agent {}\n\n\
+                         Arguments:\n\
+                         -silent          Suppress console output\n\
+                         -token TOKEN     Use a custom authentication token\n\
+                         -url URL         Set the local server URL\n\
+                         -h, --help       Show this help",
+                        VERSION
+                    );
+                    std::process::exit(0);
+                }
+
+                _ => return Err(format!("Unknown argument: {}", arg)),
+            }
+        }
+
+        Ok(Self { silent, token, url })
+    }
+}
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() {
+    let args = match CliArgs::parse() {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("{}", e);
+            return;
+        }
+    };
+
+    let silent = args.silent;
+
+    if let Err(e) = run(args).await {
+        if !silent {
+            eprintln!("Error: {}", e);
+        }
+    }
+}
+
+async fn run(args: CliArgs) -> Result<(), Box<dyn std::error::Error>> {
     let edge_url = get_edge_url().await?;
     let (ws_stream, _) = connect_async(&edge_url).await?;
 
-    println!("Tunnel connection established!");
+    if !args.silent {
+        println!("Tunnel connection established!");
+    }
 
     let (mut write, mut read) = ws_stream.split();
 
     let client = Client::new();
 
-    let current_token = get_current_token().await?;
+    let token_override = args.token.is_some();
+
+    let current_token = match args.token {
+        Some(token) => Some(token),
+        None => get_current_token().await?,
+    };
+
     let alrdy_have_token = current_token.is_some();
 
     let payload = if let Some(token) = current_token {
-        format!(
-            r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration","token":"{}"}}"#,
-            PROTOCOL_VERSION,
-            VERSION,
-            token.trim()
-        )
+        serde_json::json!({
+            "version": PROTOCOL_VERSION,
+            "type": "agent_register",
+            "agent_version": VERSION,
+            "context": "initial_tunnel_registration",
+            "token": token.trim()
+        })
     } else {
-        format!(
-            r#"{{"version":{},"type":"agent_register","agent_version":"{}","context":"initial_tunnel_registration"}}"#,
-            PROTOCOL_VERSION, VERSION
-        )
+        serde_json::json!({
+            "version": PROTOCOL_VERSION,
+            "type": "agent_register",
+            "agent_version": VERSION,
+            "context": "initial_tunnel_registration"
+        })
     };
 
-    write.send(Message::Text(payload.into())).await?;
+    write
+        .send(Message::Text(payload.to_string().into()))
+        .await?;
 
     while let Some(msg) = read.next().await {
         match msg {
             Ok(Message::Text(text)) => {
                 let response: serde_json::Value = serde_json::from_str(&text)?;
 
-                println!("{}", serde_json::to_string(&response)?);
+                if !args.silent {
+                    println!("{}", serde_json::to_string(&response)?);
+                }
 
                 if response["type"] == "agent_registered" && response["authenticated"] == true {
                     let token = response["token"].as_str().ok_or("Missing token")?;
 
-                    if !alrdy_have_token {
+                    if !alrdy_have_token && !token_override {
                         save_token(token).await?;
-                        println!("Token saved!");
-                    } else {
+
+                        if !args.silent {
+                            println!("Token saved!");
+                        }
+                    } else if !args.silent {
                         println!("Established tunnel using the existing token");
                     }
                 }
@@ -67,20 +149,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if response["type"] == "http_request" {
                     let id = response["id"].as_str().ok_or("Missing request ID")?;
 
-                    let forwarded = match forward_request(&client, &response["request"]).await {
-                        Ok(result) => result,
-                        Err(_) => {
-                            serde_json::json!({
-                                "status": 502,
-                                "statusText": "Bad Gateway",
-                                "headers": {},
-                                "body": {
-                                    "encoding": "base64",
-                                    "data": ""
-                                }
-                            })
-                        }
-                    };
+                    let forwarded =
+                        match forward_request(&client, &args.url, &response["request"]).await {
+                            Ok(result) => result,
+                            Err(_) => {
+                                serde_json::json!({
+                                    "status": 502,
+                                    "statusText": "Bad Gateway",
+                                    "headers": {},
+                                    "body": {
+                                        "encoding": "base64",
+                                        "data": ""
+                                    }
+                                })
+                            }
+                        };
 
                     let reply = serde_json::json!({
                         "version": PROTOCOL_VERSION,
@@ -96,7 +179,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(Message::Close(_)) => break,
 
             Err(e) => {
-                eprintln!("WebSocket error: {}", e);
+                if !args.silent {
+                    eprintln!("WebSocket error: {}", e);
+                }
                 break;
             }
 
@@ -109,6 +194,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn forward_request(
     client: &Client,
+    local_server: &str,
     request: &serde_json::Value,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let method = request["method"].as_str().ok_or("Missing method")?;
@@ -157,7 +243,10 @@ async fn forward_request(
     };
 
     let mut builder = client
-        .request(method, format!("{}{}", LOCAL_SERVER, path))
+        .request(
+            method,
+            format!("{}{}", local_server.trim_end_matches('/'), path),
+        )
         .headers(headers);
 
     if !body.is_empty() {
@@ -243,7 +332,7 @@ async fn get_current_token() -> io::Result<Option<String>> {
     }
 }
 
-async fn save_token(token: &str) -> std::io::Result<()> {
+async fn save_token(token: &str) -> io::Result<()> {
     fs::write(".pigeon", token).await?;
     Ok(())
 }
