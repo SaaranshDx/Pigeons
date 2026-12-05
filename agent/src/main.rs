@@ -27,7 +27,7 @@ impl CliArgs {
 
         let mut silent = false;
         let mut token = None;
-        let mut url = DEFAULT_LOCAL_SERVER.to_string();
+        let mut url = None;
 
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -38,7 +38,7 @@ impl CliArgs {
                 }
 
                 "-url" => {
-                    url = args.next().ok_or("-url requires a value")?;
+                    url = Some(args.next().ok_or("-url requires a value")?);
                 }
 
                 "-h" | "--help" => {
@@ -47,7 +47,7 @@ impl CliArgs {
                          Arguments:\n\
                          -silent          Suppress console output\n\
                          -token TOKEN     Use a custom authentication token\n\
-                         -url URL         Set the local server URL\n\
+                         -url URL         Set the required local server URL\n\
                          -h, --help       Show this help",
                         VERSION
                     );
@@ -57,6 +57,8 @@ impl CliArgs {
                 _ => return Err(format!("Unknown argument: {}", arg)),
             }
         }
+
+        let url = url.ok_or("-url is required")?;
 
         Ok(Self { silent, token, url })
     }
