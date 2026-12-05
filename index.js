@@ -250,11 +250,16 @@ wss.on("connection", (ws) => {
             payload.type === "agent_register" ||
             payload.type === "agent_authenticate"
         ) {
-            if (payload.version === 1 && !warnedAboutLegacyProtocol) {
-                warnedAboutLegacyProtocol = true;
-                console.warn(
-                    "[pigeon] agent is using protocol version 1; please update it to version 2"
-                );
+          if (payload.version < PROTOCOL_VERSION && !warnedAboutLegacyProtocol) {
+              warnedAboutLegacyProtocol = true;
+
+              sendAgentMessage(ws, {
+                  version: PROTOCOL_VERSION,
+                  type: "agent_protocol_warning",
+                  code: "outdated_protocol",
+                  message: `Your agent uses protocol version ${payload.version}, but the server supports version ${PROTOCOL_VERSION}. Please update your agent.`
+              });
+          }
             }
 
             if (tunnelId) {
