@@ -1,4 +1,4 @@
-# Pigeon Agnetᵃˡᵖʰᵃ
+# Pigeon Agnet(native)ᵃˡᵖʰᵃ
 
 > [!WARNING]
 > SUPER EARLY WHIP SUPER EARLY I REPEAT
