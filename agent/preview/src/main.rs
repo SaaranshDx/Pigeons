@@ -136,6 +136,7 @@ async fn run(args: CliArgs) -> Result<(), Box<dyn std::error::Error>> {
 
                 if response["type"] == "agent_registered" && response["authenticated"] == true {
                     let token = response["token"].as_str().ok_or("Missing token")?;
+                    let tunnel_id = response["tunnel_id"].as_str().ok_or("Missing tunnel_id")?;
 
                     if !alrdy_have_token && !token_override {
                         save_token(token).await?;
@@ -145,6 +146,11 @@ async fn run(args: CliArgs) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     } else if !args.silent {
                         println!("Established tunnel using the existing token");
+                    }
+
+                    if !args.silent {
+                        println!("Tunnel Url:")
+                        println!("https://{}.mizucode.qzz.io", tunnel_id);
                     }
                 }
 
