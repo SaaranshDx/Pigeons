@@ -1,7 +1,7 @@
 const express = require("express");
 const router = express.Router();
 
-const { tunnels } = require("../index");
+const { tunnels } = require("../state");
 
 router.get("/tunnels", (req, res) => {
     const tunnelList = Object.fromEntries(
@@ -10,7 +10,6 @@ router.get("/tunnels", (req, res) => {
             authenticated: Boolean(tunnel.token)
         }])
     );
-
     res.json(tunnelList);
 });
 

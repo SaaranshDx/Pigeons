@@ -12,14 +12,12 @@ require("dotenv").config();
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
+
 const pigeonSpecifcRoutes = require('./routes/pigeon');
 
 app.use('/pigeon', pigeonSpecifcRoutes);
 
-
-const tunnels = new Map();
-const tokens = new Map();
-const pendingRequests = new Map();
+const { tunnels, tokens, pendingRequests } = require("./state");
 
 const PROTOCOL_VERSION = 2;
 const REQUEST_TIMEOUT_MS = 30_000;
