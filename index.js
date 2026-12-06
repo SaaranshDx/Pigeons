@@ -144,7 +144,7 @@ function sendHttpResponse(res, responsePayload) {
     const body = response.body?.data
         ? Buffer.from(
             response.body.data,
-            //response.body.encoding || "base64"
+            response.body.encoding || "base64"
         )
         : Buffer.alloc(0);
 
@@ -488,9 +488,8 @@ app.all("/{*path}", (req, res) => {
             headers: filterHeaders(req.headers),
 
             body: {
-                //encoding: "base64",
-                data: req.body ?? ""
-                //^ we no send request as raw binary data
+                encoding: "base64",
+                data: req.body?.toString("base64") ?? ""
             }
         }
     };
