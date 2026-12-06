@@ -149,7 +149,7 @@ async fn run(args: CliArgs) -> Result<(), Box<dyn std::error::Error>> {
                     }
 
                     if !args.silent {
-                        println!("Tunnel Url:")
+                        println!("Tunnel Url:");
                         println!("https://{}.mizucode.qzz.io", tunnel_id);
                     }
                 }
