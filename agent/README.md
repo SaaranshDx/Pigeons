@@ -5,7 +5,7 @@
 > - We are currently building a rust native version of the pigeon agent 
 > - its going to be multiplatform and super fast and simple cli
 > - We would appriciate y'all testing it and reporting any issues with it
-> - Installation [Preview](/preview/README.md)
+> - Installation: [Preview instsallation guide](https://github.com/SaaranshDx/Pigeons/blob/main/preview/README.md)
 
 > [!WARNING]
 > Security warning
