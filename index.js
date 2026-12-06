@@ -12,6 +12,10 @@ require("dotenv").config();
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
+const pigeonSpecifcRoutes = require('./routes/pigeon');
+
+app.use('/pigeon', pigeonSpecifcRoutes);
+
 
 const tunnels = new Map();
 const tokens = new Map();
@@ -464,17 +468,6 @@ app.get("/getcpserver", (req, res) => {
   })
 });
 
-app.get("/tunnels", (req, res) => {
-    const tunnelList = Object.fromEntries(
-        [...tunnels].map(([tunnelId, tunnel]) => [tunnelId, {
-            connectedAt: tunnel.connectedAt,
-            authenticated: Boolean(tunnel.token)
-        }])
-    );
-
-    res.json(tunnelList);
-});
-
 app.all("/{*path}", (req, res) => {
     const hostname = req.get("x-pigeon-original-host") || req.hostname;
     const tunnelId = hostname.split(".")[0];
@@ -544,3 +537,5 @@ const port = process.env.PORT || 8000;
 server.listen(port, () => {
     console.log(`[pigeon] edge listening on port ${port}`);
 });
+
+module.exports = { app, tunnels };
