@@ -15,7 +15,7 @@ const wss = new WebSocketServer({ server });
 
 const pigeonSpecifcRoutes = require('./routes/pigeon');
 
-app.use('/pigeon', pigeonSpecifcRoutes);
+app.use('/pigeon-specific', pigeonSpecifcRoutes);
 
 const { tunnels, tokens, pendingRequests } = require("./state");
 
