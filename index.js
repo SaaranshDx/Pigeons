@@ -23,7 +23,6 @@ const PROTOCOL_VERSION = 2;
 const REQUEST_TIMEOUT_MS = 30_000;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const WARNING_COOKIE_NAME = "pigeon_warning_acknowledged";
-const WARNING_ACKNOWLEDGE_PATH = "/pigeon-specific/acknowledge";
 const CONNECTION_PROBE_TIMEOUT_MS = 2_000;
 const TOKEN_DIR = path.join(__dirname, "tokens");
 const TOKEN_FILE = path.join(TOKEN_DIR, "tokens.json");
@@ -124,12 +123,21 @@ function hasAcknowledgedWarning(req) {
 }
 
 function createWarningMarkup() {
-    return `<aside role="alert" style="box-sizing:border-box;position:relative;z-index:2147483647;width:100%;padding:12px 16px;background:#fff3cd;color:#664d03;border-bottom:1px solid #ffecb5;font:14px/1.4 system-ui,sans-serif;text-align:center;">
+    return `<aside id="pigeon-host-warning" role="alert" style="box-sizing:border-box;position:relative;z-index:2147483647;width:100%;padding:12px 16px;background:#fff3cd;color:#664d03;border-bottom:1px solid #ffecb5;font:14px/1.4 system-ui,sans-serif;text-align:center;">
     <strong>Warning:</strong> This website is hosted on Pigeon and is running on someone else's machine. Beware of phishing and other scams.
-    <form method="post" action="${WARNING_ACKNOWLEDGE_PATH}" style="display:inline;margin-left:12px;">
-        <button type="submit" style="padding:4px 10px;cursor:pointer;">I understand</button>
-    </form>
-</aside>`;
+    <button id="pigeon-host-warning-dismiss" type="button" style="margin-left:12px;padding:4px 10px;cursor:pointer;">I understand</button>
+</aside>
+<script>
+(() => {
+    const warning = document.getElementById("pigeon-host-warning");
+    const dismiss = document.getElementById("pigeon-host-warning-dismiss");
+
+    dismiss?.addEventListener("click", () => {
+        document.cookie = "${WARNING_COOKIE_NAME}=1; Max-Age=31536000; Path=/; SameSite=Lax";
+        warning.hidden = true;
+    });
+})();
+</script>`;
 }
 
 function addWarningToHtml(body) {
