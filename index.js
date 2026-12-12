@@ -22,6 +22,8 @@ const { tunnels, tokens, pendingRequests } = require("./state");
 const PROTOCOL_VERSION = 2;
 const REQUEST_TIMEOUT_MS = 30_000;
 const HEARTBEAT_INTERVAL_MS = 30_000;
+const WARNING_COOKIE_NAME = "pigeon_warning_acknowledged";
+const WARNING_ACKNOWLEDGE_PATH = "/pigeon-specific/acknowledge";
 const CONNECTION_PROBE_TIMEOUT_MS = 2_000;
 const TOKEN_DIR = path.join(__dirname, "tokens");
 const TOKEN_FILE = path.join(TOKEN_DIR, "tokens.json");
@@ -112,7 +114,47 @@ const heartbeatInterval = setInterval(() => {
 heartbeatInterval.unref();
 wss.on("close", () => clearInterval(heartbeatInterval));
 
-function sendHttpResponse(res, responsePayload) {
+function hasAcknowledgedWarning(req) {
+    const cookies = req.headers.cookie || "";
+
+    return cookies.split(";").some((cookie) => {
+        const [name, value] = cookie.trim().split("=", 2);
+        return name === WARNING_COOKIE_NAME && value === "1";
+    });
+}
+
+function createWarningMarkup() {
+    return `<aside role="alert" style="box-sizing:border-box;position:relative;z-index:2147483647;width:100%;padding:12px 16px;background:#fff3cd;color:#664d03;border-bottom:1px solid #ffecb5;font:14px/1.4 system-ui,sans-serif;text-align:center;">
+    <strong>Warning:</strong> This website is hosted on Pigeon and is running on someone else's machine. Beware of phishing and other scams.
+    <form method="post" action="${WARNING_ACKNOWLEDGE_PATH}" style="display:inline;margin-left:12px;">
+        <button type="submit" style="padding:4px 10px;cursor:pointer;">I understand</button>
+    </form>
+</aside>`;
+}
+
+function addWarningToHtml(body) {
+    const html = body.toString("utf8");
+    const warning = createWarningMarkup();
+    const closingBody = html.search(/<\/body\s*>/i);
+
+    if (closingBody !== -1) {
+        return Buffer.from(
+            `${html.slice(0, closingBody)}${warning}${html.slice(closingBody)}`
+        );
+    }
+
+    const closingHtml = html.search(/<\/html\s*>/i);
+
+    if (closingHtml !== -1) {
+        return Buffer.from(
+            `${html.slice(0, closingHtml)}${warning}${html.slice(closingHtml)}`
+        );
+    }
+
+    return Buffer.from(`${warning}${html}`);
+}
+
+function sendHttpResponse(res, responsePayload, showWarning) {
     const response = responsePayload?.response;
     const status = Number(response?.status);
 
@@ -123,6 +165,23 @@ function sendHttpResponse(res, responsePayload) {
     }
 
     const headers = response.headers || {};
+    const contentType = Object.entries(headers).find(
+        ([name]) => name.toLowerCase() === "content-type"
+    )?.[1];
+    const isHtml = typeof contentType === "string" &&
+        /^text\/html(?:\s*;|$)/i.test(contentType);
+
+    let body = response.body?.data
+        ? Buffer.from(
+            response.body.data,
+            response.body.encoding || "base64"
+        )
+        : Buffer.alloc(0);
+    const shouldInjectWarning = showWarning && isHtml;
+
+    if (shouldInjectWarning) {
+        body = addWarningToHtml(body);
+    }
 
     for (const [name, value] of Object.entries(headers)) {
         const normalizedName = name.toLowerCase();
@@ -133,20 +192,14 @@ function sendHttpResponse(res, responsePayload) {
             "transfer-encoding",
             "content-length",
             "upgrade",
-            "trailer"
+            "trailer",
+            ...(shouldInjectWarning ? ["content-encoding", "etag"] : [])
         ].includes(normalizedName)) {
             continue;
         }
 
         res.setHeader(name, value);
     }
-
-    const body = response.body?.data
-        ? Buffer.from(
-            response.body.data,
-            response.body.encoding || "base64"
-        )
-        : Buffer.alloc(0);
 
     res.status(status).end(body);
 }
@@ -414,7 +467,11 @@ wss.on("connection", (ws) => {
         pendingRequests.delete(payload.id);
 
         try {
-            sendHttpResponse(pending.res, payload);
+            sendHttpResponse(
+                pending.res,
+                payload,
+                !pending.warningAcknowledged
+            );
         } catch (error) {
             console.error("[pigeon] failed to send response", error);
 
@@ -512,7 +569,8 @@ app.all("/{*path}", (req, res) => {
     pendingRequests.set(payload.id, {
         res,
         timeout,
-        tunnelId
+        tunnelId,
+        warningAcknowledged: hasAcknowledgedWarning(req)
     });
 
     try {
